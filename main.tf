@@ -1,4 +1,5 @@
 terraform {
+  required_version = ">= 1.5.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -83,14 +84,14 @@ resource "aws_iam_instance_profile" "ssm" {
   role = aws_iam_role.ssm.name
 }
 
-# --- Security Group (HTTP Only) ---
+# --- Security Group (HTTPS Only) ---
 resource "aws_security_group" "web" {
   name        = "${var.name}-sg"
-  description = "Allow HTTP only"
+  description = "Allow HTTPS only"
   vpc_id      = data.aws_vpc.default.id
 
   ingress {
-    description = "HTTP"
+    description = "HTTPS"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
@@ -113,7 +114,6 @@ resource "aws_instance" "this" {
   vpc_security_group_ids      = [aws_security_group.web.id]
   associate_public_ip_address = true
   iam_instance_profile        = aws_iam_instance_profile.ssm.name
-  key_name                    = null
 
   root_block_device {
     volume_size = 100 # in GiB
@@ -121,7 +121,7 @@ resource "aws_instance" "this" {
     encrypted   = true # optional but recommended
   }
 
-  user_data = templatefile("${path.module}/cloud-init.tftpl", {
+  user_data_base64 = base64gzip(templatefile("${path.module}/cloud-init.tftpl", {
     server_cert             = indent(6, acme_certificate.server.certificate_pem)
     private_key             = indent(6, acme_certificate.server.private_key_pem)
     bundle_certs            = indent(6, acme_certificate.server.issuer_pem)
@@ -133,7 +133,7 @@ resource "aws_instance" "this" {
     tfe_image_tag           = var.tfe_image_tag
     certs_dir               = var.certs_dir
     data_dir                = var.data_dir
-  })
+  }))
 
   tags = { Name = var.name }
 }
@@ -184,42 +184,18 @@ resource "acme_certificate" "server" {
   }
 }
 
-# Store cert and ket in SSM Parameter Store
-resource "aws_ssm_parameter" "tls_cert" {
-  name  = var.ssm_tls_cert
-  type  = "SecureString"
-  value = acme_certificate.server.certificate_pem
+# --- Outputs ---
+output "tfe_url" {
+  description = "URL of the deployed Terraform Enterprise instance"
+  value       = "https://${var.dns_record}"
 }
 
-resource "aws_ssm_parameter" "tls_key" {
-  name  = var.ssm_tls_key
-  type  = "SecureString"
-  value = acme_certificate.server.private_key_pem
+output "instance_public_ip" {
+  description = "Public IP address of the TFE EC2 instance"
+  value       = aws_instance.this.public_ip
 }
 
-# IAM Policy to allow EC2 instance to read TLS certs from SSM Parameter Store
-resource "aws_iam_role_policy" "ssm_tls_access" {
-  role = aws_iam_role.ssm.id
-
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Effect = "Allow",
-        Action = [
-          "ssm:GetParameter",
-          "ssm:GetParameters"
-        ],
-        Resource = [
-          "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/tls/server/*"
-        ]
-      }
-    ]
-  })
+output "instance_id" {
+  description = "ID of the TFE EC2 instance"
+  value       = aws_instance.this.id
 }
-
-locals {
-  server_fullchain_pem = "${acme_certificate.server.certificate_pem}\n${acme_certificate.server.issuer_pem}"
-}
-
-data "aws_caller_identity" "current" {}

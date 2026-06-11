@@ -67,15 +67,3 @@ variable "data_dir" {
   type        = string
   default     = "/opt/terraform-enterprise/data"
 }
-
-variable "ssm_tls_cert" {
-  description = "SSM Parameter Store name for TLS certificate"
-  type        = string
-  default     = "/tfe/server/cert1"
-}
-
-variable "ssm_tls_key" {
-  description = "SSM Parameter Store name for TLS private key"
-  type        = string
-  default     = "/tfe/server/key1"
-}
